@@ -1,0 +1,42 @@
+name: Robot
+
+# La fiecare 2 ore: meciuri, șanse și rezultate noi, puse pe ramura gh-pages (o singură versiune, ca repo-ul să rămână mic).
+on:
+  schedule:
+    - cron: "23 */2 * * *"
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: robot
+  cancel-in-progress: false
+
+jobs:
+  robot:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+      - name: Teste
+        run: python3 -m unittest -v test_robot
+      - name: Calculează
+        env:
+          GOLMETRU_KEY: ${{ secrets.GOLMETRU_KEY }}
+        run: |
+          mkdir out
+          if git fetch -q origin gh-pages; then git --work-tree=out checkout -q FETCH_HEAD -- . && git reset -q; fi
+          cp public/* out/; touch out/.nojekyll
+          # fără cheie se publică doar politica de confidențialitate, datele vechi rămân
+          if [ -n "$GOLMETRU_KEY" ]; then python3 robot.py out; else echo "::warning::Lipsește secretul GOLMETRU_KEY: datele nu se calculează."; fi
+      - name: Publică
+        run: |
+          cd out
+          git init -q -b gh-pages
+          git config user.name golmetru-robot
+          git config user.email golmetru-robot@users.noreply.github.com
+          git add -A && git commit -q -m "Date $(date -u +%FT%H:%MZ)"
+          git push -q -f "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}" gh-pages
