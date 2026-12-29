@@ -34,7 +34,9 @@ MIN_VIU = 300            # de la atâtea predicții salvate înainte de start, i
 TOP = ("Champions League", "Premier League", "La Liga", "Serie A", "Bundesliga", "Ligue 1", "Europa League", "Conference League", "Liga Portugal", "Eredivisie", "Championship", "Scottish Premiership", "Segunda División",
        "Ligue 2", "Serie B", "Saudi Pro League", "League One", "League Two")
 # Sponsorii din numele ligilor care sunt case de pariuri nu au ce căuta în aplicație.
-CASE = re.compile(r"\b(Betclic|Stoiximan|Betano|Bet365|Betway|Betsson|Superbet|Unibet|Bwin|Sky ?Bet|Fortuna|Tipsport|Betfair|Betsafe|Betsul|1xBet|Tipico|Admiral ?Bet)\b", re.I)
+# Regula generală prinde cuvintele cu „bet” la început sau la sfârșit; restul sunt cele fără „bet” în nume.
+CASE = re.compile(r"\b(Sky ?Bet|Admiral ?Bet|Te Apuesto|William Hill|Paddy Power|Casa Pariurilor|bet\w*|\w+bet|Stoiximan|Unibet|Bwin|Fortuna|Tipsport|Tipico|Ladbrokes|Winamax|Winmasters|Mozzart|Parimatch|"
+                  r"SportPesa|Caliente|Codere|LeoVegas|PokerStars|888 ?sport|Lvbet|Stake)\b", re.I)
 PIETE = {"1x2": ("1x2", {"1": "1", "HOME": "1", "X": "X", "DRAW": "X", "2": "2", "AWAY": "2"}), "btts": ("gg", {"YES": "da", "NO": "nu"}),
          **{f"over_under_{str(x).replace('.', '')}": (f"o{x}", {"OVER": "da", "UNDER": "nu"}) for x in S.LINII}}
 
@@ -128,8 +130,8 @@ def amestec(r: Dict[str, float], m: Dict[str, float]) -> Dict[str, float]:
 
 def forma(rez: List[list], echipa: int, inainte: str) -> Optional[Dict[str, Any]]:
     """Ultimele 10 meciuri din orice competiție: rez = [data, id gazde, id oaspeți, goluri, goluri, id meci]."""
-    r = sorted((x for x in rez if echipa in (x[1], x[2]) and x[0] < inainte), reverse=True)[:10]
-    if len(r) < 3:
+    r = sorted((x for x in rez if echipa in (x[1], x[2]) and x[0] < inainte), key=lambda x: (x[0], x[5]), reverse=True)[:10]
+    if echipa is None or len(r) < 3:
         return None
     g = [(x[3], x[4]) if x[1] == echipa else (x[4], x[3]) for x in r]
     return {"f": "".join("W" if a > b else "D" if a == b else "L" for a, b in g[:6]), "gf": sum(a for a, _ in g), "ga": sum(b for _, b in g), "n": len(g)}
@@ -139,6 +141,7 @@ def clasament(js: Any) -> Dict[int, Dict[str, Any]]:
     rows = list((js or {}).get("standings") or (js or {}).get("results") or [])
     if not rows and isinstance((js or {}).get("groups"), dict):
         rows = [r for g in js["groups"].values() if isinstance(g, list) for r in g]
+    rows = [r for r in rows if isinstance(r, dict)]
     return {r["team_id"]: {"pos": r["position"], "pt": r.get("pts") if r.get("pts") is not None else r.get("points")} for r in rows if r.get("team_id") and r.get("position")}
 
 
@@ -147,7 +150,7 @@ def fel(k: str) -> str:
 
 
 def nume_liga(n: str) -> str:
-    return re.sub(r"\s{2,}", " ", CASE.sub("", n)).strip() or n
+    return re.sub(r"\s{2,}", " ", CASE.sub("", n)).strip(" -–|·")
 
 
 def exemplu(ms: List[Dict[str, Any]], zile: List[str], lo: float, hi: float, n: int, samanta: str, folosite: set, acum: str) -> Optional[List[list]]:
@@ -219,6 +222,23 @@ def zi_ro(t: str) -> str:
     return utc(t).astimezone(RO).date().isoformat()
 
 
+def citeste(evs: List[Any]) -> Dict[int, Dict[str, Any]]:
+    """Meciurile bune, după id. Unul stricat se sare; dacă sunt stricate peste jumătate, ceva s-a schimbat la furnizor și nu scriem nimic."""
+    out, rele = {}, 0
+    for e in evs:
+        try:
+            m = meci(e)
+        except Exception as x:
+            rele += 1
+            print(f"::warning::meci stricat ({e.get('id') if isinstance(e, dict) else '?'}): {type(x).__name__}")
+            continue
+        if m:
+            out[m["id"]] = m
+    if rele > len(evs) / 2:
+        raise RuntimeError(f"{rele} din {len(evs)} meciuri sunt stricate")
+    return out
+
+
 def ruleaza(api: Any, stare: Dict[str, Any], vechi: List[Dict[str, Any]], acum: datetime) -> Dict[str, Any]:
     """Întoarce cele trei fișiere și aduce ``stare`` la zi. ``vechi`` = istoricul calculat ulterior, de dinainte de prima rulare."""
     for k, v in (("pred", {}), ("rez", []), ("bilete", {}), ("bilete_vechi", []), ("ligi", {})):
@@ -226,14 +246,14 @@ def ruleaza(api: Any, stare: Dict[str, Any], vechi: List[Dict[str, Any]], acum: 
     at, azi = iso(acum), acum.astimezone(RO).date()
     stare.setdefault("din", at)
     inceput = azi - timedelta(days=4 if stare["rez"] else FORMA_ZILE)
-    ev = {m["id"]: m for m in map(meci, api.pagini("events/", date_from=inceput.isoformat(), date_to=(azi + timedelta(days=INAINTE + 1)).isoformat())) if m}
+    ev = citeste(api.pagini("events/", date_from=inceput.isoformat(), date_to=(azi + timedelta(days=INAINTE + 1)).isoformat()))
     if not ev:
         raise RuntimeError("furnizorul nu a trimis niciun meci")
     # rezultatele echipelor, pentru formă
     rez = {r[5]: r for r in stare["rez"]}
     rez.update({m["id"]: [m["t"][:10], m["hid"], m["aid"], *m["s"], m["id"]] for m in ev.values() if m["s"]})
     limita = (azi - timedelta(days=FORMA_ZILE)).isoformat()
-    stare["rez"] = sorted(r for r in rez.values() if r[0] >= limita)
+    stare["rez"] = sorted((r for r in rez.values() if r[0] >= limita), key=lambda r: (r[0], r[5]))
     # scorul predicțiilor salvate; meciurile anulate ies
     for i, p in list(stare["pred"].items()):
         m = ev.get(int(i))
@@ -250,7 +270,7 @@ def ruleaza(api: Any, stare: Dict[str, Any], vechi: List[Dict[str, Any]], acum: 
     def pret(m):
         try:
             return m["id"], tinte(api.get(f"events/{m['id']}/odds/comparison/"))
-        except RuntimeError as e:
+        except Exception as e:  # prețuri lipsă sau stricate: meciul rămâne cu ultima predicție
             return m["id"], e
     with ThreadPoolExecutor(6) as ex:
         T = dict(ex.map(pret, noi))
@@ -259,7 +279,10 @@ def ruleaza(api: Any, stare: Dict[str, Any], vechi: List[Dict[str, Any]], acum: 
         raise RuntimeError(f"prea multe prețuri lipsă ({len(rele)} din {len(noi)}): {rele[0]}")
     for m in noi:
         t = T[m["id"]]
-        f = None if isinstance(t, Exception) else S.potriveste(t)
+        try:
+            f = None if isinstance(t, Exception) else S.potriveste(t)
+        except (ArithmeticError, ValueError):
+            f = None
         if f:
             g = S.tabel(*f)
             q = S.din_tabel(g)
@@ -276,12 +299,15 @@ def ruleaza(api: Any, stare: Dict[str, Any], vechi: List[Dict[str, Any]], acum: 
             if str(i) not in stare["ligi"]:
                 js = api.get(f"leagues/{i}/") or {}
                 tara = js.get("country")
-                stare["ligi"][str(i)] = [nume_liga(js.get("name") or ""), (tara.get("name") if isinstance(tara, dict) else tara) or ""]
+                stare["ligi"][str(i)] = [js.get("name") or "", (tara.get("name") if isinstance(tara, dict) else tara) or ""]
             return i, clasament(api.get(f"leagues/{i}/standings/"))
-        except RuntimeError:
+        except Exception:
             return i, {}
     with ThreadPoolExecutor(6) as ex:
         C = dict(ex.map(liga, ligi))
+    # curățat la fiecare rulare: lista caselor poate crește; o ligă rămasă fără nume ia numele țării
+    for v in stare["ligi"].values():
+        v[0] = nume_liga(v[0]) or v[1]
     ms = []
     for m in sorted(cu, key=lambda x: (x["t"], x["id"])):
         s, (ln, tara) = stare["pred"][str(m["id"])], stare["ligi"].get(str(m["lid"]), ["", ""])
@@ -300,6 +326,8 @@ def ruleaza(api: Any, stare: Dict[str, Any], vechi: List[Dict[str, Any]], acum: 
     doar_viu = len(viu) >= MIN_VIU
     h = viu if doar_viu else viu + [y for y in vechi if y["d"] < zi_ro(stare["din"])]
     st = statistici(h) if h else None
+    if st:
+        st["live"] = _sum(viu) if viu else {"n": 0, "p": 0, "w": 0}   # doar cele salvate înainte de start
     trecute = arhiveaza(stare, azi)
     # predicțiile vechi păstrează doar ce trebuie istoricului
     for p in stare["pred"].values():

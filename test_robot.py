@@ -96,6 +96,39 @@ class Robot(unittest.TestCase):
         self.assertEqual([[[y["i"], y["k"]] for y in x["l"]] for x in reversed(p)], [x["legs"] for x in d["rezumat"]["tickets"]])
         self.assertTrue(all(y["s"] == [2, 1] and 0.5 < y["p"] < 0.8 for x in p for y in x["l"]))
 
+    def test_un_meci_stricat_nu_opreste_robotul(self):
+        class Stricat(Fals):
+            def pagini(self, cale, date_from, date_to):
+                e = super().pagini(cale, date_from, date_to)
+                for i in (45, *range(self.multe)):
+                    e[i]["event_date"] = "stricat"
+                e[46] = "nu e meci"
+                return e
+
+            def get(self, cale):
+                if cale == "events/2010/odds/comparison/":
+                    return {"markets": {"1x2": {"x": "nu e preț"}}}
+                return super().get(cale)
+        f = Stricat(ACUM)
+        f.multe = 0
+        self.assertEqual(len(R.ruleaza(f, {}, [], ACUM)["meciuri"]), 237)
+        f.multe = 200
+        with self.assertRaises(RuntimeError):
+            R.ruleaza(f, {}, [], ACUM)
+
+    def test_nume_de_case(self):
+        for n, x in (("Superbet", ""), ("Betclic", ""), ("Superbet Liga", "Liga"), ("Liga BetPlay", "Liga"), ("Liga 1 Te Apuesto", "Liga 1"), ("Sky Bet Championship", "Championship"),
+                     ("Bundesliga", "Bundesliga"), ("La Liga", "La Liga"), ("Veikkausliiga", "Veikkausliiga"), ("Ekstraklasa", "Ekstraklasa")):
+            self.assertEqual(R.nume_liga(n), x)
+        st = {"ligi": {"1": ["Superbet", "Romania"]}}
+        self.assertIn("Romania", {m["l"] for m in R.ruleaza(Fals(ACUM), st, [], ACUM)["meciuri"]})
+
+    def test_istoricul_real(self):
+        h = json.loads((R.Path(R.__file__).parent / "istoric.json").read_text(encoding="utf-8"))
+        self.assertEqual(len({(y["d"], y["h"], y["a"]) for y in h}), len(h))
+        self.assertTrue(all(y["w"] == int(S.iesit(y["k"], *y["s"])) and S.LO <= y["p"] <= S.HI for y in h))
+        self.assertLess(abs(sum(y["p"] - y["w"] for y in h) / len(h)), .03)
+
     def test_istoricul_vechi_pana_la_prima_rulare(self):
         v = [{"d": d, "h": "a", "a": "b", "s": [1, 0], "l": "", "k": "1", "p": .7, "w": 1} for d in ("2026-12-29", "2026-12-28")]
         self.assertEqual(R.ruleaza(Fals(ACUM), {}, v, ACUM)["rezumat"]["stats"]["all"]["n"], 1)

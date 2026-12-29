@@ -1,9 +1,10 @@
 name: Robot
 
-# La fiecare 2 ore: meciuri, șanse și rezultate noi, puse pe ramura gh-pages (o singură versiune, ca repo-ul să rămână mic).
+# Cam la 2 ore. GitHub sare des peste porniri, așa că încearcă de 4 ori pe oră și se oprește imediat dacă datele au sub 100 de minute.
+# La fiecare rulare: meciuri, șanse și rezultate noi, puse pe ramura gh-pages (o singură versiune, ca repo-ul să rămână mic).
 on:
   schedule:
-    - cron: "23 */2 * * *"
+    - cron: "7,22,37,52 * * * *"
   push:
     branches: [main]
   workflow_dispatch:
@@ -21,9 +22,20 @@ jobs:
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+      - name: E nevoie de date noi?
+        id: nevoie
+        if: github.event_name == 'schedule'
+        run: |
+          git fetch -q origin gh-pages
+          gen=$(git show FETCH_HEAD:date/rezumat.json | python3 -c 'import json,sys; print(json.load(sys.stdin)["gen"])')
+          min=$(( ($(date +%s) - $(date -d "$gen" +%s)) / 60 ))
+          echo "Datele au $min minute."
+          if [ "$min" -lt 100 ]; then echo "sari=da" >> "$GITHUB_OUTPUT"; fi
       - name: Teste
+        if: steps.nevoie.outputs.sari != 'da'
         run: python3 -m unittest -v test_robot
       - name: Calculează
+        if: steps.nevoie.outputs.sari != 'da'
         env:
           GOLMETRU_KEY: ${{ secrets.GOLMETRU_KEY }}
         run: |
@@ -37,9 +49,11 @@ jobs:
             test -s out/stare.json
           fi
           cp public/* out/; touch out/.nojekyll
-          # fără cheie se publică doar politica de confidențialitate, datele vechi rămân
-          if [ -n "$GOLMETRU_KEY" ]; then python3 robot.py out; else echo "::warning::Lipsește secretul GOLMETRU_KEY: datele nu se calculează."; fi
+          # fără cheie rularea pică, ca GitHub să trimită e-mail; datele vechi rămân publicate
+          if [ -z "$GOLMETRU_KEY" ]; then echo "::error::Lipsește secretul GOLMETRU_KEY."; exit 1; fi
+          python3 robot.py out
       - name: Publică
+        if: steps.nevoie.outputs.sari != 'da'
         run: |
           cd out
           git init -q -b gh-pages
