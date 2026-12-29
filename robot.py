@@ -185,6 +185,22 @@ def bilete(ms: List[Dict[str, Any]], stare: Dict[str, Any], azi, acum: str) -> L
     return [b for b in stare["bilete"]["l"] if all(i in ok for i, _ in b["legs"])]
 
 
+def arhiveaza(stare: Dict[str, Any], azi) -> List[Dict[str, Any]]:
+    """Biletele exemplu din zilele trecute, cu scorul fiecărui meci: rămân toate, ieșite sau nu. Aplicația le primește pe ultimele 60."""
+    b = stare["bilete"]
+    if b.get("d") and b["d"] != azi.isoformat() and not any(x["d"] == b["d"] for x in stare["bilete_vechi"]):
+        for x in b["l"]:
+            legs = [(stare["pred"].get(str(i)), k) for i, k in x["legs"]]
+            stare["bilete_vechi"].append({"d": b["d"], "l": [{"i": i, "k": k, "t": p["t"], "h": p["h"], "a": p["a"], "p": round(S.optiuni(p["p"])[k], 3)}
+                                                             for (i, _), (p, k) in zip(x["legs"], legs) if p and "p" in p]})
+    for x in stare["bilete_vechi"]:
+        for y in x["l"]:
+            s = (stare["pred"].get(str(y["i"])) or {}).get("s")
+            if s and "s" not in y:
+                y["s"] = s
+    return [x for x in reversed(stare["bilete_vechi"][-60:]) if x["l"]]
+
+
 def _sum(x: List[Dict[str, Any]]) -> Dict[str, Any]:
     return {"n": len(x), "p": round(sum(y["p"] for y in x) / len(x), 4), "w": sum(y["w"] for y in x)}
 
@@ -205,7 +221,7 @@ def zi_ro(t: str) -> str:
 
 def ruleaza(api: Any, stare: Dict[str, Any], vechi: List[Dict[str, Any]], acum: datetime) -> Dict[str, Any]:
     """Întoarce cele trei fișiere și aduce ``stare`` la zi. ``vechi`` = istoricul calculat ulterior, de dinainte de prima rulare."""
-    for k, v in (("pred", {}), ("rez", []), ("bilete", {}), ("ligi", {})):
+    for k, v in (("pred", {}), ("rez", []), ("bilete", {}), ("bilete_vechi", []), ("ligi", {})):
         stare.setdefault(k, v)
     at, azi = iso(acum), acum.astimezone(RO).date()
     stare.setdefault("din", at)
@@ -284,6 +300,7 @@ def ruleaza(api: Any, stare: Dict[str, Any], vechi: List[Dict[str, Any]], acum: 
     doar_viu = len(viu) >= MIN_VIU
     h = viu if doar_viu else viu + [y for y in vechi if y["d"] < zi_ro(stare["din"])]
     st = statistici(h) if h else None
+    trecute = arhiveaza(stare, azi)
     # predicțiile vechi păstrează doar ce trebuie istoricului
     for p in stare["pred"].values():
         if zi_ro(p["t"]) < min(zile):
@@ -291,7 +308,7 @@ def ruleaza(api: Any, stare: Dict[str, Any], vechi: List[Dict[str, Any]], acum: 
                 p.pop(k, None)
     ultimele = {z["d"] for z in st["days"]} if st else set()
     return {"meciuri": ms, "rezultate": [y for y in h if y["d"] in ultimele],
-            "rezumat": {"gen": at, "live_from": stare["din"], "only_live": doar_viu, "tickets": bilete(ms, stare, azi, at), "stats": st}}
+            "rezumat": {"gen": at, "live_from": stare["din"], "only_live": doar_viu, "tickets": bilete(ms, stare, azi, at), "past": trecute, "stats": st}}
 
 
 def scrie(f: Path, d: Any) -> None:

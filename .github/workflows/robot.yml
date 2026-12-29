@@ -28,7 +28,14 @@ jobs:
           GOLMETRU_KEY: ${{ secrets.GOLMETRU_KEY }}
         run: |
           mkdir out
-          if git fetch -q origin gh-pages; then git --work-tree=out checkout -q FETCH_HEAD -- . && git reset -q; fi
+          # fără istoricul de pe gh-pages nu se scrie nimic: mai bine date vechi decât istoric șters
+          ref=$(git ls-remote origin refs/heads/gh-pages)
+          if [ -n "$ref" ]; then
+            git fetch -q origin gh-pages
+            git --work-tree=out checkout -q FETCH_HEAD -- .
+            git reset -q
+            test -s out/stare.json
+          fi
           cp public/* out/; touch out/.nojekyll
           # fără cheie se publică doar politica de confidențialitate, datele vechi rămân
           if [ -n "$GOLMETRU_KEY" ]; then python3 robot.py out; else echo "::warning::Lipsește secretul GOLMETRU_KEY: datele nu se calculează."; fi

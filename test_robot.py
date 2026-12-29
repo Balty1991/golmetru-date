@@ -84,6 +84,18 @@ class Robot(unittest.TestCase):
         self.assertEqual({y["w"] for y in e["rezultate"]} <= {0, 1}, True)
         self.assertTrue(e["rezumat"]["tickets"][0] == d["rezumat"]["tickets"][0])
 
+    def test_biletele_raman(self):
+        st = {}
+        d = R.ruleaza(Fals(ACUM), st, [], ACUM)
+        self.assertEqual(d["rezumat"]["past"], [])
+        for zile in (1, 2, 5):
+            st = json.loads(json.dumps(st))
+            la = ACUM + timedelta(days=zile)
+            e = R.ruleaza(Fals(la, [2, 1]), st, [], la)
+        p = [x for x in e["rezumat"]["past"] if x["d"] == "2026-12-29"]
+        self.assertEqual([[[y["i"], y["k"]] for y in x["l"]] for x in reversed(p)], [x["legs"] for x in d["rezumat"]["tickets"]])
+        self.assertTrue(all(y["s"] == [2, 1] and 0.5 < y["p"] < 0.8 for x in p for y in x["l"]))
+
     def test_istoricul_vechi_pana_la_prima_rulare(self):
         v = [{"d": d, "h": "a", "a": "b", "s": [1, 0], "l": "", "k": "1", "p": .7, "w": 1} for d in ("2026-12-29", "2026-12-28")]
         self.assertEqual(R.ruleaza(Fals(ACUM), {}, v, ACUM)["rezumat"]["stats"]["all"]["n"], 1)
