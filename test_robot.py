@@ -123,6 +123,24 @@ class Robot(unittest.TestCase):
         st = {"ligi": {"1": ["Superbet", "Romania"]}}
         self.assertIn("Romania", {m["l"] for m in R.ruleaza(Fals(ACUM), st, [], ACUM)["meciuri"]})
 
+    def test_jurnalul_doar_creste(self):
+        import tempfile
+        import arhiva as A
+        st = {}
+        R.ruleaza(Fals(ACUM), st, [], ACUM)
+        with tempfile.TemporaryDirectory() as d:
+            d = R.Path(d)
+            n = A.adauga(st, d, ACUM)
+            self.assertGreater(n, 0)
+            self.assertEqual(A.adauga(st, d, ACUM), 0)
+            f, = d.glob("*/*.jsonl")
+            vechi = f.read_text(encoding="utf-8")
+            r = [json.loads(x) for x in vechi.splitlines()]
+            self.assertTrue(all(x["scris"] < x["t"] for x in r))
+            st["pred"][str(r[0]["id"])]["kp"] = .123
+            self.assertEqual(A.adauga(st, d, ACUM), 1)
+            self.assertTrue(f.read_text(encoding="utf-8").startswith(vechi))
+
     def test_istoricul_real(self):
         h = json.loads((R.Path(R.__file__).parent / "istoric.json").read_text(encoding="utf-8"))
         self.assertEqual(len({(y["d"], y["h"], y["a"]) for y in h}), len(h))
